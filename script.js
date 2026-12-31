@@ -94,67 +94,6 @@ class Boid {
             this.velocity.y *= -1;
         }
     }
-    // Alignment: Steer towards the average heading of local flockmates
-    align(boids) {
-        let steering = new Vector();
-        let total = 0;
-        for (let other of boids) {
-            let d = Vector.sub(other.position, this.position).mag();
-            if (other !== this && d < this.perceptionRadius) {
-                steering.add(other.velocity);
-                total++;
-            }
-        }
-        if (total > 0) {
-            steering.div(total);
-            steering.setMag(this.maxSpeed);
-            steering.sub(this.velocity);
-            steering.limit(this.maxForce);
-        }
-        return steering;
-    }
-    // Cohesion: Steer to move towards the average position of local flockmates
-    cohesion(boids) {
-        let steering = new Vector();
-        let total = 0;
-        for (let other of boids) {
-            let d = Vector.sub(other.position, this.position).mag();
-            if (other !== this && d < this.perceptionRadius) {
-                steering.add(other.position);
-                total++;
-            }
-        }
-        if (total > 0) {
-            steering.div(total);
-            steering.sub(this.position);
-            steering.setMag(this.maxSpeed);
-            steering.sub(this.velocity);
-            steering.limit(this.maxForce);
-        }
-        return steering;
-    }
-    // Separation: Steer to avoid crowding local flockmates
-    separation(boids) {
-        let steering = new Vector();
-        let total = 0;
-        for (let other of boids) {
-            let d = Vector.sub(other.position, this.position).mag();
-            if (other !== this && d < this.perceptionRadius / 1.5) { // Slightly larger separation radius for boids
-                let diff = Vector.sub(this.position, other.position);
-                diff.normalize();
-                diff.div(d || 1); // Weight by distance, avoid division by zero
-                steering.add(diff);
-                total++;
-            }
-        }
-        if (total > 0) {
-            steering.div(total);
-            steering.setMag(this.maxSpeed);
-            steering.sub(this.velocity);
-            steering.limit(this.maxForce);
-        }
-        return steering;
-    }
     // Seek: Steer towards a target vector
     seek(target) {
         let desired = Vector.sub(target, this.position);
@@ -174,9 +113,42 @@ class Boid {
     }
     // Apply all flocking behaviors
     flock(boids, mouseTarget, cursorForceMultiplier) {
-        let alignment = this.align(boids);
-        let cohesionForce = this.cohesion(boids);
-        let separationForce = this.separation(boids);
+        const alignment = new Vector();
+        const cohesionForce = new Vector();
+        const separationForce = new Vector();
+        const radiusSquared = this.perceptionRadius * this.perceptionRadius;
+        const separationRadius = this.perceptionRadius / 1.5;
+        let neighbors = 0;
+        let closeNeighbors = 0;
+        // Alignment and cohesion share a neighborhood. Only closer birds repel.
+        for (const other of boids) {
+            if (other === this)
+                continue;
+            const dx = this.position.x - other.position.x;
+            const dy = this.position.y - other.position.y;
+            const distanceSquared = dx * dx + dy * dy;
+            if (distanceSquared >= radiusSquared)
+                continue;
+            alignment.add(other.velocity);
+            cohesionForce.add(other.position);
+            neighbors++;
+            const distance = Math.sqrt(distanceSquared);
+            if (distance < separationRadius) {
+                // Normalize first, then weight by inverse distance as in the original rule.
+                const d = distance || 1;
+                separationForce.x += dx / d / d;
+                separationForce.y += dy / d / d;
+                closeNeighbors++;
+            }
+        }
+        if (neighbors > 0) {
+            alignment.div(neighbors).setMag(this.maxSpeed).sub(this.velocity).limit(this.maxForce);
+            cohesionForce.div(neighbors).sub(this.position)
+                .setMag(this.maxSpeed).sub(this.velocity).limit(this.maxForce);
+        }
+        if (closeNeighbors > 0) {
+            separationForce.div(closeNeighbors).setMag(this.maxSpeed).sub(this.velocity).limit(this.maxForce);
+        }
         let mouseInteractionForce = new Vector();
         if (mouseTarget) {
             const distToMouse = Vector.sub(mouseTarget, this.position).mag();
@@ -187,7 +159,6 @@ class Boid {
                 mouseInteractionForce = this.seek(mouseTarget);
             }
         }
-        alignment.mult(1.0);
         cohesionForce.mult(0.8);
         separationForce.mult(1.5);
         mouseInteractionForce.mult(cursorForceMultiplier);
